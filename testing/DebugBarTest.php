@@ -4,31 +4,55 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use Hal\Bundle\PhpMetricsCollector\Collector\PhpMetricsCollector;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
-class DebugBarTest extends WebTestCase
+final class DebugBarTest extends WebTestCase
 {
-    public function testCollectorIsEnabledByBundle()
+    public function testCollectorIsEnabledByBundle(): void
     {
-        $client = static::createClient();
-        $client->followRedirects(true);
-        $client->enableProfiler();
-        $client->request('GET', '/route1');
-        $collector = $client->getProfile()->getCollector('phpmetrics_collector');
-        $this->assertInstanceOf('Hal\Bundle\PhpMetricsCollector\Collector\PhpMetricsCollector', $collector);
+        self::assertInstanceOf(PhpMetricsCollector::class, $this->requestAndGetCollector());
     }
 
-    public function testCollectorCollectsInformations()
+    public function testCollectorCollectsInformations(): void
+    {
+        $collector = $this->requestAndGetCollector();
+
+        self::assertGreaterThan(0, $collector->getNumberOfClasses());
+        self::assertGreaterThan(0, $collector->getMaintainabilityIndex());
+        self::assertIsFloat($collector->getMaintainabilityIndex());
+        self::assertIsFloat($collector->getCommentWeight());
+        self::assertIsFloat($collector->getDifficulty());
+        self::assertIsFloat($collector->getBugs());
+    }
+
+    public function testProfilerPanelIsRendered(): void
+    {
+        $client = static::createClient();
+        $client->enableProfiler();
+        $client->request('GET', '/route1');
+        $token = $client->getResponse()->headers->get('X-Debug-Token');
+        self::assertNotNull($token);
+
+        $client->request('GET', '/_profiler/' . $token . '?panel=' . PhpMetricsCollector::NAME);
+
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('#phpmetrics-table');
+    }
+
+    private function requestAndGetCollector(): PhpMetricsCollector
     {
         $client = static::createClient();
         $client->followRedirects(true);
         $client->enableProfiler();
         $client->request('GET', '/route1');
-        $collector = $client->getProfile()->getCollector('phpmetrics_collector');
-        $this->assertGreaterThan(0, $collector->getMaintainabilityIndex());
-        $this->assertIsFloat($collector->getMaintainabilityIndex());
-        $this->assertIsFloat($collector->getCommentWeight());
-        $this->assertIsFloat($collector->getDifficulty());
-        $this->assertIsFloat($collector->getBugs());
+
+        $profile = $client->getProfile();
+        self::assertNotFalse($profile);
+
+        $collector = $profile->getCollector(PhpMetricsCollector::NAME);
+        self::assertInstanceOf(PhpMetricsCollector::class, $collector);
+
+        return $collector;
     }
 }
