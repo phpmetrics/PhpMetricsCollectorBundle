@@ -10,22 +10,19 @@ use Hal\Component\Issue\Issuer;
 use Hal\Component\Output\TestOutput;
 use Hal\Metric\ClassMetric;
 use Hal\Metric\Consolidated;
-use Hal\Metric\InterfaceMetric;
 use Hal\Metric\Metric;
 use Hal\Metric\Metrics;
 use Hal\Violation\Violations;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\DataCollector\DataCollector;
-use Symfony\Component\HttpKernel\Kernel;
+use Symfony\Component\HttpKernel\KernelInterface;
 
-class PhpMetricsCollector extends DataCollector
+final class PhpMetricsCollector extends DataCollector
 {
-    /** @var Kernel */
-    protected $kernel;
+    public const NAME = 'phpmetrics_collector';
 
-    /** @var array */
-    protected const EXCLUDES = [
+    private const EXCLUDES = [
         'vendor',
         'pear',
         '.phar',
@@ -41,12 +38,13 @@ class PhpMetricsCollector extends DataCollector
         'classes.php',
     ];
 
-    public function __construct(Kernel $kernel)
-    {
-        $this->kernel = $kernel;
+    public function __construct(
+        private readonly KernelInterface $kernel,
+    ) {
+        $this->reset();
     }
 
-    public function reset()
+    public function reset(): void
     {
         $this->data = [
             'average' => [],
@@ -55,18 +53,17 @@ class PhpMetricsCollector extends DataCollector
         ];
     }
 
-    public function collect(Request $request, Response $response, \Throwable $exception = null)
+    public function collect(Request $request, Response $response, ?\Throwable $exception = null): void
     {
         $metrics = $this->getMetrics();
 
-        $classMetrics = array_filter($metrics->all(), static function (Metric $metric): bool {
-            return $metric instanceof ClassMetric
-                || $metric instanceof InterfaceMetric;
-        });
+        $classMetrics = array_filter(
+            $metrics->all(),
+            // InterfaceMetric extends ClassMetric, so interfaces are included too
+            static fn (Metric $metric): bool => $metric instanceof ClassMetric,
+        );
 
-        $consolidated = new Consolidated($metrics);
         $scoreByClass = [];
-        /** @var ClassMetric|InterfaceMetric $each */
         foreach ($classMetrics as $each) {
             $scoreByClass[$each->getName()] = [
                 'maintainability' => $each->get('mi'),
@@ -82,121 +79,132 @@ class PhpMetricsCollector extends DataCollector
             ];
         }
 
-        // average
         $average = [];
-        if ($classMetrics !== []) {
-            $calculateAvg = static function (string $property) use ($classMetrics): float {
-                return round(array_sum(array_map(static function (Metric $classMetric) use ($property) {
-                    return $classMetric->get($property);
-                }, $classMetrics)) / count($classMetrics), 2);
-            };
+        if ([] !== $classMetrics) {
+            $calculateAvg = static fn (string $property): float => round(
+                array_sum(array_map(static fn (Metric $metric): mixed => $metric->get($property), $classMetrics))
+                / \count($classMetrics),
+                2,
+            );
 
-            $averageConsolidated = $consolidated->getAvg();
-            $average['maintainability'] = $averageConsolidated->mi;
-            $average['commentWeight'] = $averageConsolidated->commentWeight;
-            $average['complexity'] = $averageConsolidated->ccn;
-            $average['loc'] = $calculateAvg('loc');
-            $average['lloc'] = $calculateAvg('lloc');
-            $average['cloc'] = $calculateAvg('cloc');
-            $average['bugs'] = $averageConsolidated->bugs;
-            $average['difficulty'] = $averageConsolidated->difficulty;
-            $average['intelligentContent'] = $averageConsolidated->intelligentContent;
-            $average['vocabulary'] = $calculateAvg('vocabulary');
+            $averageConsolidated = (new Consolidated($metrics))->getAvg();
+            $average = [
+                'maintainability' => $averageConsolidated->mi,
+                'commentWeight' => $averageConsolidated->commentWeight,
+                'complexity' => $averageConsolidated->ccn,
+                'loc' => $calculateAvg('loc'),
+                'lloc' => $calculateAvg('lloc'),
+                'cloc' => $calculateAvg('cloc'),
+                'bugs' => $averageConsolidated->bugs,
+                'difficulty' => $averageConsolidated->difficulty,
+                'intelligentContent' => $averageConsolidated->intelligentContent,
+                'vocabulary' => $calculateAvg('vocabulary'),
+            ];
         }
+
         $this->data = [
             'average' => $average,
-            'cclasses' => count($classMetrics),
+            'cclasses' => \count($classMetrics),
             'classes' => $scoreByClass,
         ];
     }
 
-    public function getMaintainabilityIndex()
+    public function getMaintainabilityIndex(): ?float
     {
-        return $this->data['average']['maintainability'];
+        return $this->getAverage('maintainability');
     }
 
-    public function getComplexity()
+    public function getComplexity(): ?float
     {
-        return $this->data['average']['complexity'];
+        return $this->getAverage('complexity');
     }
 
-    public function getCommentWeight()
+    public function getCommentWeight(): ?float
     {
-        return $this->data['average']['commentWeight'];
+        return $this->getAverage('commentWeight');
     }
 
-    public function getLoc()
+    public function getLoc(): ?float
     {
-        return $this->data['average']['loc'];
+        return $this->getAverage('loc');
     }
 
-    public function getLogicalLoc()
+    public function getLogicalLoc(): ?float
     {
-        return $this->data['average']['lloc'];
+        return $this->getAverage('lloc');
     }
 
-    public function getCommentLoc()
+    public function getCommentLoc(): ?float
     {
-        return $this->data['average']['cloc'];
+        return $this->getAverage('cloc');
     }
 
-    public function getBugs()
+    public function getBugs(): ?float
     {
-        return $this->data['average']['bugs'];
+        return $this->getAverage('bugs');
     }
 
-    public function getDifficulty()
+    public function getDifficulty(): ?float
     {
-        return $this->data['average']['difficulty'];
+        return $this->getAverage('difficulty');
     }
 
-    public function getIntelligentContent()
+    public function getIntelligentContent(): ?float
     {
-        return $this->data['average']['intelligentContent'];
+        return $this->getAverage('intelligentContent');
     }
 
-    public function getVocabulary()
+    public function getVocabulary(): ?float
     {
-        return $this->data['average']['vocabulary'];
+        return $this->getAverage('vocabulary');
     }
 
-    public function getNumberOfClasses()
+    public function getNumberOfClasses(): int
     {
         return $this->data['cclasses'];
     }
 
-    public function getClasses()
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public function getClasses(): array
     {
         return $this->data['classes'];
     }
 
-    public function getName()
+    public function getName(): string
     {
-        return 'phpmetrics_collector';
+        return self::NAME;
     }
 
-    protected function getFiles(): array
+    private function getAverage(string $key): ?float
     {
-        // filter loaded files
-        $files = get_included_files();
-        $projectDir = $this->kernel->getProjectDir();
-        $projectDir = realpath($projectDir);
-        $files = array_filter($files, static function (string $filePath) use ($projectDir): bool {
-            return !preg_match(
-                '!' . implode('|', static::EXCLUDES) . '!',
-                mb_substr($filePath, mb_strlen($projectDir))
-            );
-        });
+        $value = $this->data['average'][$key] ?? null;
 
-        return $files;
+        return null === $value ? null : (float) $value;
     }
 
-    protected function getMetrics(): Metrics
+    /**
+     * @return list<string>
+     */
+    private function getFiles(): array
+    {
+        $projectDir = (string) realpath($this->kernel->getProjectDir());
+        $pattern = '!' . implode('|', self::EXCLUDES) . '!';
+
+        return array_values(array_filter(
+            get_included_files(),
+            static fn (string $filePath): bool => !preg_match($pattern, mb_substr($filePath, mb_strlen($projectDir))),
+        ));
+    }
+
+    private function getMetrics(): Metrics
     {
         $files = $this->getFiles();
         $config = new Config();
-        $config->set('exclude', static::EXCLUDES);
+        $config->set('exclude', self::EXCLUDES);
         $config->set('files', $files);
+
         $metrics = (new Analyze($config, new TestOutput(), new Issuer(new TestOutput())))->run($files);
         foreach ($metrics->all() as $each) {
             $each->set('violations', new Violations());

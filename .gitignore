@@ -2,7 +2,7 @@
 demo
 vendor
 composer.lock
-testing/application/cache
-testing/application/logs
+testing/application/var
 var
-.php_cs.cache
+.php-cs-fixer.cache
+.phpunit.cache
